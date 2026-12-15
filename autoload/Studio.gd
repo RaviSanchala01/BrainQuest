@@ -1,0 +1,283 @@
+extends Node
+## Snug Studio Kit for Godot: ads, in-app purchases, review prompt, Firebase A/B + analytics.
+##
+## Every feature talks to an Android plugin when it is present, and otherwise runs in
+## SIMULATED mode (a clearly labelled test ad / test purchase screen) so the whole game
+## loop can be played and tested in the editor and on CI before the plugins are added.
+## Plugin hook-up points are marked with "PLUGIN:" (see docs/STUDIO_KIT.md).
+
+signal purchase_completed(product_id: String)
+signal ads_state_changed
+
+const PACKAGE := "com.snugpuzzle.brainquest"
+const STORE_URL := "https://play.google.com/store/apps/details?id=" + PACKAGE
+const FEEDBACK_MAIL := "mailto:support@snugpuzzlestudio.com?subject=BrainQuest%20feedback"
+
+## In-app products. Real prices come from Play Console; these labels are only for SIMULATED mode.
+const PRODUCTS := {
+	"remove_ads": {"title": "VIP No-Ads", "test_price": "$2.99", "kind": "non_consumable"},
+	"gems_pack": {"title": "Gem Pack x60", "test_price": "$1.99", "kind": "consumable"},
+	"coin_chest": {"title": "Coin Chest x2,500", "test_price": "$0.99", "kind": "consumable"},
+}
+
+# PLUGIN: singleton names checked at start-up. Change if you use different plugins.
+const ADMOB_SINGLETON := "PoingGodotAdMob"
+const BILLING_SINGLETON := "GodotGooglePlayBilling"
+const REVIEW_SINGLETON := "GodotAndroidInAppReview"
+const FIREBASE_RC_SINGLETON := "GodotFirebaseRemoteConfig"
+const FIREBASE_ANALYTICS_SINGLETON := "GodotFirebaseAnalytics"
+
+## Main sets this; it draws the simulated ad / purchase / review screens.
+var host: Node = null
+
+var _last_fullscreen := -1.0e9
+var _session_fullscreen := 0
+var _paused_at := 0.0
+var _remote_config: Dictionary = {}   # values whose source is REMOTE (from an active A/B test)
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_init_firebase()
+	log_event("app_open", {"install_days": GameManager.install_days()})
+
+
+func is_simulated() -> bool:
+	return not Engine.has_singleton(ADMOB_SINGLETON)
+
+
+# --- Firebase A/B testing ---------------------------------------------------
+func _init_firebase() -> void:
+	if not Engine.has_singleton(FIREBASE_RC_SINGLETON):
+		return
+	# PLUGIN: fetch & activate Remote Config, then copy every key whose source is REMOTE
+	# into _remote_config and call LiveOps.recompute().
+	var rc := Engine.get_singleton(FIREBASE_RC_SINGLETON)
+	if rc.has_method("fetchAndActivate"):
+		rc.call("fetchAndActivate")
+
+
+## Used by LiveOps step 4: returns a value only when it came from an active A/B experiment.
+func firebase_remote_value(firebase_key: String) -> Variant:
+	return _remote_config.get(firebase_key, null)
+
+
+## For plugins / tests: feed experiment values in and re-resolve settings.
+func set_remote_config(values: Dictionary) -> void:
+	_remote_config = values
+	LiveOps.recompute()
+
+
+func log_event(event_name: String, params: Dictionary = {}) -> void:
+	if Engine.has_singleton(FIREBASE_ANALYTICS_SINGLETON):
+		var fa := Engine.get_singleton(FIREBASE_ANALYTICS_SINGLETON)
+		if fa.has_method("logEvent"):
+			fa.call("logEvent", event_name, params)
+	elif OS.is_debug_build() and not (DisplayServer.get_name() == "headless"):
+		print("[analytics] ", event_name, " ", params)
+
+
+# --- Full-screen ads (interstitial + app open) -----------------------------
+func _now() -> float:
+	return Time.get_ticks_msec() / 1000.0
+
+
+func _ads_today() -> int:
+	if GameManager.stats.get("ads_date", "") != GameManager.today():
+		GameManager.stats["ads_date"] = GameManager.today()
+		GameManager.stats["ads_today"] = 0
+	return int(GameManager.stats.get("ads_today", 0))
+
+
+func fullscreen_gap() -> float:
+	var days := GameManager.install_days()
+	var gap := LiveOps.get_int("ads.interstitial.gapNew", 120)
+	if days >= 7:
+		gap = LiveOps.get_int("ads.interstitial.gapLoyal", 90)
+	elif days >= 2:
+		gap = LiveOps.get_int("ads.interstitial.gapWeek", 100)
+	return float(max(60, gap))   # guardrail: never below 60 s
+
+
+func interstitial_allowed(after_loss: bool) -> bool:
+	if GameManager.no_ads:
+		return false
+	if GameManager.is_payer and LiveOps.get_bool("ads.payersNoInterstitials", true):
+		return false
+	if not LiveOps.get_bool("ads.interstitial.enabled", true):
+		return false
+	if after_loss and not LiveOps.get_bool("ads.interstitial.afterLoss", true):
+		return false
+	var start: int = max(LiveOps.get_int("ads.interstitial.startLevel", 4), LiveOps.get_int("ads.graceLevels", 3) + 1)
+	if GameManager.levels_played < start:
+		return false
+	if _now() - _last_fullscreen < fullscreen_gap():
+		return false
+	if _session_fullscreen >= LiveOps.get_int("ads.interstitial.maxPerSession", 8):
+		return false
+	if _ads_today() >= min(40, LiveOps.get_int("ads.interstitial.maxPerDay", 30)):   # guardrail: max 40/day
+		return false
+	return true
+
+
+## Shows an interstitial at a natural break if pacing allows; always calls `done` afterwards.
+func maybe_show_interstitial(after_loss: bool, done: Callable) -> void:
+	if not interstitial_allowed(after_loss):
+		done.call()
+		return
+	_show_fullscreen("interstitial", done)
+
+
+func _show_fullscreen(kind: String, done: Callable) -> void:
+	_last_fullscreen = _now()
+	_session_fullscreen += 1
+	GameManager.stats["ads_today"] = _ads_today() + 1
+	GameManager.save_game()
+	log_event("ad_fullscreen", {"kind": kind})
+	if not is_simulated():
+		# PLUGIN: show the loaded AdMob interstitial / app-open ad, call done on dismiss.
+		done.call()
+		return
+	if host and host.has_method("show_simulated_ad"):
+		host.show_simulated_ad(kind, func(_ok: bool) -> void: done.call())
+	else:
+		done.call()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED:
+		_paused_at = _now()
+	elif what == NOTIFICATION_APPLICATION_RESUMED and _paused_at > 0.0:
+		var away_h := (_now() - _paused_at) / 3600.0
+		_paused_at = 0.0
+		if LiveOps.get_bool("ads.appOpen.enabled", true) and away_h >= LiveOps.get_float("ads.appOpen.hoursAway", 4.0) \
+				and GameManager.levels_played >= LiveOps.get_int("ads.appOpen.startLevel", 6) and not GameManager.no_ads:
+			_show_fullscreen("app_open", func() -> void: pass)
+
+
+# --- Rewarded videos --------------------------------------------------------
+## placement: "continue", "doubleCoins", "freeCoins", "boosters"
+func rewarded_enabled(placement: String) -> bool:
+	if not LiveOps.get_bool("ads.rewarded." + placement, true):
+		return false
+	if placement == "freeCoins":
+		return int(GameManager.stats.get("free_coins_today", 0)) < LiveOps.get_int("ads.rewarded.freeCoinsPerDay", 5) \
+			or GameManager.stats.get("free_coins_date", "") != GameManager.today()
+	return true
+
+
+func show_rewarded(placement: String, on_reward: Callable) -> void:
+	log_event("ad_rewarded_start", {"placement": placement})
+	var finish := func(ok: bool) -> void:
+		if ok:
+			if placement == "freeCoins":
+				if GameManager.stats.get("free_coins_date", "") != GameManager.today():
+					GameManager.stats["free_coins_date"] = GameManager.today()
+					GameManager.stats["free_coins_today"] = 0
+				GameManager.stats["free_coins_today"] = int(GameManager.stats.get("free_coins_today", 0)) + 1
+			if LiveOps.get_bool("ads.rewardedResetsTimer", true):
+				_last_fullscreen = _now()
+			log_event("ad_rewarded_done", {"placement": placement})
+			on_reward.call()
+	if not is_simulated():
+		# PLUGIN: show the AdMob rewarded ad; call finish(true) in on_user_earned_reward.
+		finish.call(true)
+		return
+	if host and host.has_method("show_simulated_ad"):
+		host.show_simulated_ad("rewarded", finish)
+	else:
+		finish.call(true)
+
+
+# --- Banner -----------------------------------------------------------------
+func banner_visible(screen: String) -> bool:
+	if GameManager.no_ads or not LiveOps.get_bool("ads.banner.enabled", true):
+		return false
+	if GameManager.levels_played < LiveOps.get_int("ads.banner.startLevel", 5):
+		return false
+	var where := LiveOps.get_str("ads.banner.screens", "menus")
+	if screen == "gameplay":
+		return where == "menus_and_game"
+	return true
+
+
+# --- In-app purchases -------------------------------------------------------
+func product_price(id: String) -> String:
+	# PLUGIN: return the localized price from the billing product details.
+	return str(PRODUCTS.get(id, {}).get("test_price", ""))
+
+
+func purchase(id: String, on_done: Callable = func(_ok: bool) -> void: pass) -> void:
+	if not PRODUCTS.has(id):
+		on_done.call(false)
+		return
+	log_event("iap_start", {"product": id})
+	var finish := func(ok: bool) -> void:
+		if ok:
+			_grant(id)
+		on_done.call(ok)
+	if Engine.has_singleton(BILLING_SINGLETON):
+		# PLUGIN: launch the Play Billing flow; on a verified purchase call finish(true)
+		# and acknowledge / consume it.
+		finish.call(false)
+		return
+	if host and host.has_method("show_simulated_purchase"):
+		host.show_simulated_purchase(id, PRODUCTS[id], finish)
+	else:
+		finish.call(true)
+
+
+func _grant(id: String) -> void:
+	match id:
+		"remove_ads":
+			GameManager.no_ads = true
+			ads_state_changed.emit()
+		"gems_pack":
+			GameManager.gems += 60
+		"coin_chest":
+			GameManager.coins += 2500
+	GameManager.mark_payer()
+	GameManager.save_game()
+	GameManager.currency_changed.emit()
+	log_event("iap_done", {"product": id})
+	purchase_completed.emit(id)
+
+
+func restore_purchases() -> void:
+	# PLUGIN: query owned purchases and re-grant "remove_ads".
+	pass
+
+
+# --- Review prompt (studio rule) -------------------------------------------
+## Ask after the Nth win (rating.firstLevel), then every rating.every wins, only after a win
+## with >= rating.minStars, never after a loss. Shown INSTEAD of the full-screen ad that time.
+func should_ask_review(stars: int) -> bool:
+	if GameManager.rated or not LiveOps.get_bool("rating.enabled", true):
+		return false
+	if stars < LiveOps.get_int("rating.minStars", 2):
+		return false
+	var n := GameManager.levels_played
+	var first := LiveOps.get_int("rating.firstLevel", 3)
+	var every: int = max(1, LiveOps.get_int("rating.every", 5))
+	return n == first or (n > first and (n - first) % every == 0)
+
+
+## Called after the player gives 4-5 stars in our own pre-prompt.
+func open_store_review() -> void:
+	GameManager.rated = true
+	GameManager.save_game()
+	log_event("review_store")
+	if Engine.has_singleton(REVIEW_SINGLETON):
+		var r := Engine.get_singleton(REVIEW_SINGLETON)
+		# PLUGIN: request + launch the Google Play in-app review flow.
+		if r.has_method("launchReviewFlow"):
+			r.call("launchReviewFlow")
+			return
+	OS.shell_open(STORE_URL)
+
+
+func send_feedback() -> void:
+	GameManager.rated = true
+	GameManager.save_game()
+	log_event("review_feedback")
+	OS.shell_open(FEEDBACK_MAIL)

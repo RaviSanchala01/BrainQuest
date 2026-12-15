@@ -1,0 +1,190 @@
+{
+  "chapter": {
+    "id": 1,
+    "name": "Chapter 1: Metro Highway",
+    "map_title": "CHAPTER 1:\nMETRO HIGHWAY"
+  },
+  "levels": [
+    {
+      "id": 1,
+      "title": "Metro Highway Escort",
+      "type": "escort",
+      "mode": "Highway Escort",
+      "description": "Escort 3 officers and 3 robbers safely!",
+      "prompt": "[b]Get everyone to the Police Precinct.[/b] The Patrol SUV holds [color=#1F5FBF][b]2[/b][/color]. Never let [color=#C0392B][b]Robbers[/b][/color] outnumber [color=#1F5FBF][b]Officers[/b][/color] on a curb!",
+      "vehicle": { "capacity": 2, "driver_types": [] },
+      "characters": [
+        { "type": "officer", "count": 3 },
+        { "type": "robber", "count": 3 }
+      ],
+      "constraints": [
+        { "kind": "outnumber", "predator": "robber", "guard": "officer", "message": "Robbers outnumbered the Officer and escaped!" }
+      ],
+      "optimal_moves": 11,
+      "rules": [
+        "Tap a character on the car's curb to load it. Tap it again to unload.",
+        "The Patrol SUV carries at most [b]2[/b] people and cannot drive empty.",
+        "Press [color=#1E8449][b]GO[/b][/color] to drive across the highway. Passengers step out on arrival.",
+        "If [color=#C0392B]Robbers[/color] outnumber [color=#1F5FBF]Officers[/color] on either curb while at least 1 Officer is there, the robbers escape.",
+        "Finish in [b]11[/b] crossings for 3 stars."
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Night Shift Laser Grid",
+      "type": "trick",
+      "trick": "laser_sun",
+      "mode": "Crime Riddles",
+      "description": "Get the Detective past the laser grid and into the vault.",
+      "prompt": "The vault is guarded by [color=#C0392B][b]solar-powered[/b][/color] security lasers. Get the Detective to the vault door. [i]Think outside the screen...[/i]",
+      "hints": [
+        "Read the riddle again: what powers the lasers?",
+        "Solar power comes from somewhere in the sky...",
+        "Drag the Sun off the screen to turn day into night, then tap the vault."
+      ],
+      "rules": [
+        "Tap, drag or move anything you see.",
+        "Tapping the vault while the lasers are on trips the alarm.",
+        "3 stars if you solve it without hints."
+      ]
+    },
+    {
+      "id": 3,
+      "title": "K-9, Suspect & Evidence",
+      "type": "escort",
+      "mode": "Highway Escort",
+      "description": "Bring the K-9, the Suspect and the cash to the Precinct.",
+      "prompt": "Only the [color=#1F5FBF][b]Detective[/b][/color] can drive, with room for [b]1[/b] passenger. The [b]K-9[/b] bites the [b]Suspect[/b], and the [b]Suspect[/b] steals the [b]Cash[/b] if the Detective isn't there!",
+      "vehicle": { "capacity": 2, "driver_types": ["detective"] },
+      "characters": [
+        { "type": "detective", "count": 1 },
+        { "type": "k9", "count": 1 },
+        { "type": "suspect", "count": 1 },
+        { "type": "briefcase", "count": 1 }
+      ],
+      "constraints": [
+        { "kind": "unattended_pair", "a": "k9", "b": "suspect", "guard": "detective", "message": "The K-9 bit the Suspect while the Detective was away!" },
+        { "kind": "unattended_pair", "a": "suspect", "b": "briefcase", "guard": "detective", "message": "The Suspect grabbed the Briefcase of Cash and ran!" }
+      ],
+      "optimal_moves": 7,
+      "rules": [
+        "Only the [color=#1F5FBF]Detective[/color] can drive the car (capacity 2: Detective + 1).",
+        "K-9 and Suspect can't be left together without the Detective.",
+        "Suspect and Cash can't be left together without the Detective.",
+        "Finish in [b]7[/b] crossings for 3 stars."
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Counterfeit Gold Bar",
+      "type": "trick",
+      "trick": "balance_scale",
+      "mode": "Crime Riddles",
+      "description": "Find the one genuine gold bar with a single weighing.",
+      "prompt": "Two of these gold bars are [color=#C0392B][b]fake[/b][/color] (lighter). Use the balance scale [b]only once[/b], then tap the [color=#C98A0B][b]genuine, heavier[/b][/color] bar.",
+      "bars": 3,
+      "weighings": 1,
+      "hints": [
+        "Put one bar on each pan and weigh them.",
+        "If the scale balances, the bar you left off is genuine.",
+        "If it tips, the lower pan holds the genuine bar."
+      ],
+      "rules": [
+        "Tap a bar to put it on a pan. Tap it on the pan to take it off.",
+        "Press WEIGH when both pans hold a bar. You get [b]1[/b] weighing.",
+        "Then tap the genuine bar. A wrong pick fails the case."
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Midnight Alley Escape",
+      "type": "trick",
+      "trick": "flashlight",
+      "mode": "Highway Escort",
+      "description": "Get 4 agents through the dark alley in 15 minutes.",
+      "prompt": "4 agents must cross a dark alley with [b]one flashlight[/b]. At most [b]2[/b] walk together at the slower one's pace. The flashlight dies after [color=#C0392B][b]15 minutes[/b][/color]!",
+      "agents": [1, 2, 5, 8],
+      "time_limit": 15,
+      "capacity": 2,
+      "hints": [
+        "The two slowest agents should walk together.",
+        "Send the two fastest first, so a fast agent can bring the light back."
+      ],
+      "rules": [
+        "Tap agents on the flashlight's side to pick 1 or 2, then press GO.",
+        "A pair walks at the slower agent's speed.",
+        "Someone must carry the flashlight back each time.",
+        "Total time must be [b]15 minutes or less[/b]."
+      ]
+    }
+  ],
+  "daily_pool": [
+    {
+      "id": "daily_quick",
+      "title": "Daily: Quick Escort",
+      "type": "escort",
+      "mode": "Highway Escort",
+      "description": "2 officers, 2 robbers, 1 small car.",
+      "prompt": "[b]Daily Patrol![/b] Move 2 Officers and 2 Robbers. Robbers may never outnumber Officers on a curb.",
+      "vehicle": { "capacity": 2, "driver_types": [] },
+      "characters": [ { "type": "officer", "count": 2 }, { "type": "robber", "count": 2 } ],
+      "constraints": [ { "kind": "outnumber", "predator": "robber", "guard": "officer", "message": "Robbers outnumbered the Officer and escaped!" } ],
+      "optimal_moves": 5,
+      "rules": [ "Same rules as Metro Highway Escort.", "Finish in [b]5[/b] crossings for 3 stars." ]
+    },
+    {
+      "id": "daily_alley",
+      "title": "Daily: Blackout Alley",
+      "type": "trick",
+      "trick": "flashlight",
+      "mode": "Highway Escort",
+      "description": "4 agents, 17 minutes of battery.",
+      "prompt": "[b]Daily Patrol![/b] Agents take 1, 2, 5 and 10 minutes. The flashlight lasts [color=#C0392B][b]17 minutes[/b][/color].",
+      "agents": [1, 2, 5, 10],
+      "time_limit": 17,
+      "capacity": 2,
+      "hints": [ "The two slowest should walk together.", "Send the two fastest first." ],
+      "rules": [ "Same rules as Midnight Alley Escape.", "Total time must be [b]17 minutes or less[/b]." ]
+    },
+    {
+      "id": "daily_bigbust",
+      "title": "Daily: Big Bust",
+      "type": "escort",
+      "mode": "Highway Escort",
+      "description": "4 officers, 4 robbers, an armored van for 3.",
+      "prompt": "[b]Daily Patrol![/b] The van holds [b]3[/b]. Move 4 Officers and 4 Robbers without Robbers outnumbering Officers.",
+      "vehicle": { "capacity": 3, "driver_types": [] },
+      "characters": [ { "type": "officer", "count": 4 }, { "type": "robber", "count": 4 } ],
+      "constraints": [ { "kind": "outnumber", "predator": "robber", "guard": "officer", "message": "Robbers outnumbered the Officers and escaped!" } ],
+      "optimal_moves": 9,
+      "rules": [ "The van carries up to [b]3[/b].", "Robbers may never outnumber Officers on a curb.", "Finish in [b]9[/b] crossings for 3 stars." ]
+    },
+    {
+      "id": "daily_gold",
+      "title": "Daily: Gold Inspector",
+      "type": "trick",
+      "trick": "balance_scale",
+      "mode": "Crime Riddles",
+      "description": "One weighing, one genuine bar.",
+      "prompt": "[b]Daily Patrol![/b] Two bars are fake and lighter. One weighing, then tap the genuine bar.",
+      "bars": 3,
+      "weighings": 1,
+      "hints": [ "Weigh one bar against another.", "Balanced means the third bar is genuine." ],
+      "rules": [ "Same rules as Counterfeit Gold Bar." ]
+    },
+    {
+      "id": "daily_squad",
+      "title": "Daily: Squad of Five",
+      "type": "trick",
+      "trick": "flashlight",
+      "mode": "Highway Escort",
+      "description": "5 agents, 30 minutes of battery.",
+      "prompt": "[b]Daily Patrol![/b] 5 agents take 1, 3, 6, 8 and 12 minutes. The flashlight lasts [color=#C0392B][b]30 minutes[/b][/color].",
+      "agents": [1, 3, 6, 8, 12],
+      "time_limit": 30,
+      "capacity": 2,
+      "hints": [ "Pair the two slowest.", "Use the fastest agents as flashlight runners." ],
+      "rules": [ "Same rules as Midnight Alley Escape.", "Total time must be [b]30 minutes or less[/b]." ]
+    }
+  ]
+}
