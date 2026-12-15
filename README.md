@@ -52,6 +52,7 @@ See `docs/STUDIO_KIT.md`: ads, in-app purchases, review prompt, Firebase A/B tes
 Live Ops. Ads, IAP and review run in **simulated mode** (clearly labelled test screens) until the Android plugins are added.
 
 ## Builds
-`.github/workflows/android.yml` follows the studio's free-plan recipe: self-hosted laptop runner, builds only on
-`v*` tags / releases / by hand, APK goes to the release page and to `releases/tag/test-build`, no Actions artifacts.
+`.github/workflows/android.yml` runs on GitHub's own machines (free and unlimited because the repo is public):
+every push to `main` runs the self-test and puts a debug APK on **releases/tag/test-build**; a `v*` tag also puts
+it on that version's release page. No Actions artifacts (only logs on failure, kept 1 day).
 Fixed debug keystore: `android/debug.keystore` (public test key, not the Play upload key).

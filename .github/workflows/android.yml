@@ -1,13 +1,12 @@
-# BrainQuest Android build — Snug free-plan recipe (claude/github-free-plan-ci.md):
-# builds on Ravi's laptop (self-hosted runner), only on version tags / releases / by hand,
-# puts the APK on the release page + the "test-build" page, and uploads NO artifacts.
+# BrainQuest Android build — runs on GitHub's own machines (free and unlimited for PUBLIC repos).
+# Snug free-plan recipe (claude/github-free-plan-ci.md): APK goes to a release page, never to
+# Actions artifacts; only the self-test report is kept on failure, for 1 day.
 name: Android build
 
 on:
   push:
+    branches: [main, 'release/**']
     tags: ['v*']
-  release:
-    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -19,34 +18,58 @@ concurrency:
 
 env:
   GODOT_VERSION: "4.8"
-  GODOT_DIR: ${{ github.workspace }}/../godot-4.8
 
 jobs:
   build:
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
-      - name: Get Godot 4.8 + export templates (cached on the laptop)
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Cache Godot + export templates
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-${{ env.GODOT_VERSION }}-stable-v1
+
+      - name: Download Godot + export templates
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          mkdir -p "$GODOT_DIR"
-          cd "$GODOT_DIR"
-          if [ ! -x godot ]; then
-            curl -sL -o g.zip "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
-            unzip -oq g.zip && mv Godot_v${GODOT_VERSION}-stable_linux.x86_64 godot && rm g.zip
-          fi
+          mkdir -p ~/godot && cd ~/godot
+          curl -sL -o g.zip "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -oq g.zip && mv Godot_v${GODOT_VERSION}-stable_linux.x86_64 godot && rm g.zip
           TPL="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
-          if [ ! -f "$TPL/android_debug.apk" ]; then
-            curl -sL -o t.tpz "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
-            mkdir -p "$TPL" && unzip -oq t.tpz -d tpl && mv tpl/templates/* "$TPL"/ && rm -rf tpl t.tpz
-          fi
-          ./godot --version
+          curl -sL -o t.tpz "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          mkdir -p "$TPL" && unzip -oq t.tpz -d tpl && mv tpl/templates/* "$TPL"/ && rm -rf tpl t.tpz
+          ls "$TPL" | head
+
+      - name: Point Godot at the Android SDK and Java
+        run: |
+          mkdir -p ~/.config/godot
+          for f in editor_settings-4.tres editor_settings-${GODOT_VERSION}.tres; do
+            cat > ~/.config/godot/$f <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          EOF
+          done
+          cat ~/.config/godot/editor_settings-4.tres
 
       - name: Self-test (every level solvable + played through the UI)
         run: |
-          "$GODOT_DIR/godot" --headless --path . --import >/dev/null 2>&1 || true
-          "$GODOT_DIR/godot" --headless --path . -- --selftest --offline
+          ~/godot/godot --headless --path . --import >/dev/null 2>&1 || true
+          ~/godot/godot --headless --path . -- --selftest --offline 2>&1 | tee selftest.log
+          grep -q "== PASS" selftest.log
 
       - name: Stamp build number
         run: sed -i "s/const BUILD_STAMP := \"local\"/const BUILD_STAMP := \"${GITHUB_RUN_NUMBER}\"/" autoload/LiveOps.gd
@@ -58,7 +81,8 @@ jobs:
           GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
         run: |
           mkdir -p export
-          "$GODOT_DIR/godot" --headless --path . --export-debug "Android" export/brainquest-test.apk
+          ~/godot/godot --headless --path . --export-debug "Android" export/brainquest-test.apk 2>&1 | tee export.log
+          test -s export/brainquest-test.apk
           ls -la export
 
       - name: Put the APK on this version's release page
@@ -69,6 +93,7 @@ jobs:
           prerelease: true
 
       - name: Put the test APK on the "test-build" release page
+        if: github.ref_name == 'main' || startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -79,3 +104,14 @@ jobs:
           else
             gh release create test-build export/brainquest-test.apk --prerelease --title "Test version (newest)" --notes "$NOTES" --target "$GITHUB_SHA"
           fi
+
+      - name: Keep logs on failure (1 day)
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            selftest.log
+            export.log
+          retention-days: 1
