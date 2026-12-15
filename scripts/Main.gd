@@ -27,6 +27,7 @@ var current_name := ""
 var _modal: Control
 var _modal_stack: Array[Control] = []
 var _toast: PanelContainer
+var _safe: MarginContainer
 var _t := 0.0
 
 
@@ -42,6 +43,7 @@ func _ready() -> void:
 	ui_layer.layer = 1
 	add_child(ui_layer)
 	var safe := _safe_margin()
+	_safe = safe
 	ui_layer.add_child(safe)
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 16)
@@ -218,8 +220,17 @@ func show_screen(screen_name: String, params: Dictionary = {}) -> void:
 func _update_banner() -> void:
 	var where := "gameplay" if current_name == "gameplay" else "menus"
 	var show := Studio.banner_visible(where)
-	# PLUGIN: show/hide the real AdMob banner here. The placeholder only appears in SIMULATED mode.
+	Studio.update_banner(where)
+	# The grey placeholder strip only appears in SIMULATED mode (editor / desktop).
 	banner_slot.visible = show and Studio.is_simulated()
+
+
+## Real banner sits at the bottom edge of the screen: push the UI up by its height.
+func set_banner_inset(px: int) -> void:
+	var win_h := float(DisplayServer.window_get_size().y)
+	var vp_h := get_viewport().get_visible_rect().size.y
+	var inset := int(px * vp_h / max(1.0, win_h)) if px > 0 else 0
+	_safe.add_theme_constant_override("margin_bottom", 48 if inset == 0 else inset + 12)
 
 
 func _refresh_hud() -> void:
@@ -452,7 +463,11 @@ func show_settings() -> void:
 		Studio.restore_purchases()
 		toast("Purchases restored."))
 	vb.add_child(restore)
-	vb.add_child(UITheme.label(LiveOps.status_line() + ("  ·  ads: test mode" if Studio.is_simulated() else ""), 26, UITheme.INK_SOFT, Color(0, 0, 0, 0), HORIZONTAL_ALIGNMENT_CENTER))
+	if Studio.ads:
+		var privacy := UITheme.make_button("Privacy choices", UITheme.GREY, UITheme.GREY_DARK, 36, 100)
+		privacy.pressed.connect(func() -> void: Studio.ads.show_privacy_options())
+		vb.add_child(privacy)
+	vb.add_child(UITheme.label(LiveOps.status_line() + ("  ·  ads: simulated" if Studio.is_simulated() else ("  ·  ads: AdMob TEST units" if Studio.ads.using_test_units() else "  ·  ads: AdMob live")), 26, UITheme.INK_SOFT, Color(0, 0, 0, 0), HORIZONTAL_ALIGNMENT_CENTER))
 
 
 # --- Live Ops messages ------------------------------------------------------

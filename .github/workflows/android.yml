@@ -74,14 +74,22 @@ jobs:
       - name: Stamp build number
         run: sed -i "s/const BUILD_STAMP := \"local\"/const BUILD_STAMP := \"${GITHUB_RUN_NUMBER}\"/" autoload/LiveOps.gd
 
-      - name: Export debug APK (fixed debug keystore)
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ env.GODOT_VERSION }}-${{ hashFiles('addons/admob/android/bin/**/*.gd') }}
+
+      - name: Export debug APK (Gradle build + AdMob, fixed debug keystore)
         env:
           GODOT_ANDROID_KEYSTORE_DEBUG_PATH: ${{ github.workspace }}/android/debug.keystore
           GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
           GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
         run: |
           mkdir -p export
-          ~/godot/godot --headless --path . --export-debug "Android" export/brainquest-test.apk 2>&1 | tee export.log
+          ~/godot/godot --headless --path . --install-android-build-template --export-debug "Android" export/brainquest-test.apk 2>&1 | tee export.log
           test -s export/brainquest-test.apk
           ls -la export
 

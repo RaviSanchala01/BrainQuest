@@ -34,16 +34,40 @@ var _last_fullscreen := -1.0e9
 var _session_fullscreen := 0
 var _paused_at := 0.0
 var _remote_config: Dictionary = {}   # values whose source is REMOTE (from an active A/B test)
+## Real AdMob on Android (scripts/studio/AdMobAds.gd); null in the editor / on desktop = SIMULATED.
+var ads: Node = null
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_init_firebase()
 	log_event("app_open", {"install_days": GameManager.install_days()})
+	var AdMobAds: GDScript = load("res://scripts/studio/AdMobAds.gd")
+	if AdMobAds.available():
+		ads = AdMobAds.new()
+		ads.name = "AdMob"
+		add_child(ads)
+		ads.ad_revenue.connect(_on_ad_revenue)
+		ads.banner_height_changed.connect(func(px: int) -> void:
+			if host and host.has_method("set_banner_inset"):
+				host.set_banner_inset(px))
+		ads.start()
 
 
 func is_simulated() -> bool:
-	return not Engine.has_singleton(ADMOB_SINGLETON)
+	return ads == null
+
+
+## Ad-revenue milestone events (ad_rev_01/02/05/10) so Google Ads can find valuable players.
+func _on_ad_revenue(format: String, usd: float) -> void:
+	var before := float(GameManager.stats.get("ad_rev_total", 0.0))
+	var after := before + usd
+	GameManager.stats["ad_rev_total"] = after
+	log_event("ad_impression_revenue", {"format": format, "value": usd, "currency": "USD"})
+	for m in [[0.01, "ad_rev_01"], [0.02, "ad_rev_02"], [0.05, "ad_rev_05"], [0.10, "ad_rev_10"]]:
+		if before < m[0] and after >= m[0]:
+			log_event(m[1], {"value": after})
+	GameManager.save_game()
 
 
 # --- Firebase A/B testing ---------------------------------------------------
@@ -117,6 +141,9 @@ func interstitial_allowed(after_loss: bool) -> bool:
 		return false
 	if _ads_today() >= min(40, LiveOps.get_int("ads.interstitial.maxPerDay", 30)):   # guardrail: max 40/day
 		return false
+	if ads and not ads.is_ready("interstitial"):
+		ads.call("_load", "interstitial")
+		return false
 	return true
 
 
@@ -128,16 +155,22 @@ func maybe_show_interstitial(after_loss: bool, done: Callable) -> void:
 	_show_fullscreen("interstitial", done)
 
 
-func _show_fullscreen(kind: String, done: Callable) -> void:
+func _count_fullscreen(kind: String) -> void:
 	_last_fullscreen = _now()
 	_session_fullscreen += 1
 	GameManager.stats["ads_today"] = _ads_today() + 1
 	GameManager.save_game()
 	log_event("ad_fullscreen", {"kind": kind})
-	if not is_simulated():
-		# PLUGIN: show the loaded AdMob interstitial / app-open ad, call done on dismiss.
-		done.call()
+
+
+func _show_fullscreen(kind: String, done: Callable) -> void:
+	if ads:
+		ads.show_fullscreen(kind, func(shown: bool) -> void:
+			if shown:
+				_count_fullscreen(kind)
+			done.call())
 		return
+	_count_fullscreen(kind)
 	if host and host.has_method("show_simulated_ad"):
 		host.show_simulated_ad(kind, func(_ok: bool) -> void: done.call())
 	else:
@@ -151,7 +184,8 @@ func _notification(what: int) -> void:
 		var away_h := (_now() - _paused_at) / 3600.0
 		_paused_at = 0.0
 		if LiveOps.get_bool("ads.appOpen.enabled", true) and away_h >= LiveOps.get_float("ads.appOpen.hoursAway", 4.0) \
-				and GameManager.levels_played >= LiveOps.get_int("ads.appOpen.startLevel", 6) and not GameManager.no_ads:
+				and GameManager.levels_played >= LiveOps.get_int("ads.appOpen.startLevel", 6) and not GameManager.no_ads \
+				and _now() - _last_fullscreen >= 60.0 and (ads == null or ads.is_ready("app_open")):
 			_show_fullscreen("app_open", func() -> void: pass)
 
 
@@ -179,9 +213,12 @@ func show_rewarded(placement: String, on_reward: Callable) -> void:
 				_last_fullscreen = _now()
 			log_event("ad_rewarded_done", {"placement": placement})
 			on_reward.call()
-	if not is_simulated():
-		# PLUGIN: show the AdMob rewarded ad; call finish(true) in on_user_earned_reward.
-		finish.call(true)
+	if ads:
+		ads.show_rewarded(func(ok: bool) -> void:
+			if ok:
+				finish.call(true)
+			elif host and host.has_method("toast"):
+				host.toast("The video isn't ready yet. Try again in a moment."))
 		return
 	if host and host.has_method("show_simulated_ad"):
 		host.show_simulated_ad("rewarded", finish)
@@ -190,6 +227,11 @@ func show_rewarded(placement: String, on_reward: Callable) -> void:
 
 
 # --- Banner -----------------------------------------------------------------
+func update_banner(screen: String) -> void:
+	if ads:
+		ads.set_banner(banner_visible(screen))
+
+
 func banner_visible(screen: String) -> bool:
 	if GameManager.no_ads or not LiveOps.get_bool("ads.banner.enabled", true):
 		return false
